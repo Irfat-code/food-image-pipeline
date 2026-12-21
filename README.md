@@ -38,18 +38,18 @@ The final two tasks execute **in parallel** after the image download task comple
 
 ## ⚙️ DAG Tasks
 
-| Task                    | Operator       | Description                                                     |
-| ----------------------- | -------------- | --------------------------------------------------------------- |
-| `fetch_food_urls`       | BashOperator   | Calls the Unsplash API and saves five image URLs to a JSON file |
-| `get_food_images`       | PythonOperator | Downloads each image from the saved JSON response               |
-| `pipeline_notification` | BashOperator   | Prints the number of downloaded images                          |
-| `write_results_to_file` | BashOperator   | Logs the pipeline execution timestamp and image count           |
+| Task                    | Operator       | Description                                                                 |
+| ----------------------- | -------------- | --------------------------------------------------------------------------- |
+| `fetch_food_urls`       | BashOperator   | Calls the Unsplash API for five random food photos and saves the JSON response |
+| `get_food_images`       | PythonOperator | Downloads each photo and returns this run's image count through XCom        |
+| `pipeline_notification` | BashOperator   | Prints how many images this run saved                                        |
+| `write_results_to_file` | BashOperator   | Appends the run timestamp and image count to the run log                     |
+
+Each run writes to its own folder, `data/runs/<run timestamp>/`, so runs never overwrite each other and the count is for that run only.
 
 ---
 
 ## 📸 Airflow DAG
-
-> Replace this screenshot after running the pipeline.
 
 ![Airflow DAG](docs/dag_screenshot.png)
 
@@ -57,15 +57,14 @@ The final two tasks execute **in parallel** after the image download task comple
 
 ## ✨ Features
 
-* Daily scheduled workflow
-* Apache Airflow orchestration
+* Daily scheduled workflow with a fixed start date and no catch-up
 * Unsplash REST API integration
-* Secure API key management using `.env`
-* Automatic image downloads
-* Retry mechanism with exponential backoff
-* Parallel task execution
-* Persistent execution logging
-* Error handling for failed downloads
+* API key kept out of the DAG code, the Airflow UI and the task logs
+* Fails fast and clearly: missing key, API errors (bad key, rate limit) and zero downloads all fail the task
+* Retries with exponential backoff
+* Parallel final tasks, passing the image count between tasks with XCom
+* One output folder per run, plus a persistent run log
+* Unit tests for the download logic, run on every push with GitHub Actions
 
 ---
 
@@ -88,20 +87,21 @@ The final two tasks execute **in parallel** after the image download task comple
 
 ```text
 food-image-pipeline/
-│
+├── .github/workflows/tests.yml   # runs the unit tests on every push
 ├── airflow/
-│   ├── dags/
-│   │   └── food_pipeline.py
-│   ├── logs/
-│   └── airflow.cfg
-│
+│   └── dags/
+│       ├── food_pipeline.py      # the DAG: tasks, schedule and dependencies
+│       └── food_tasks.py         # download logic, kept Airflow-free so it can be tested
+├── tests/
+│   └── test_food_tasks.py        # unit tests (no Airflow or network needed)
 ├── docs/
 │   └── dag_screenshot.png
-│
+├── data/                         # created by the pipeline (git-ignored)
+│   ├── runs/<run timestamp>/     # unsplash_response.json + images/
+│   └── pipeline_log.txt
 ├── .env.example
 ├── requirements.txt
-├── README.md
-└── airflow-env/
+└── README.md
 ```
 
 ---
@@ -120,8 +120,8 @@ cd food-image-pipeline
 ### 2. Create a virtual environment
 
 ```bash
-python3 -m venv airflow-env
-source airflow-env/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 ```
 
 ---
@@ -137,7 +137,7 @@ CONSTRAINT_URL="https://raw.githubusercontent.com/apache/airflow/constraints-${A
 
 pip install "apache-airflow==${AIRFLOW_VERSION}" --constraint "${CONSTRAINT_URL}"
 
-pip install requests python-dotenv
+pip install -r requirements.txt
 ```
 
 ---
@@ -163,9 +163,10 @@ UNSPLASH_ACCESS_KEY=your_unsplash_access_key
 ### 5. Initialize Airflow
 
 ```bash
-export AIRFLOW_HOME=~/food-pipeline/airflow
+# run from the repo folder
+export AIRFLOW_HOME=$(pwd)/airflow
 
-airflow db init
+airflow db migrate
 
 airflow users create \
   --username admin \
@@ -183,7 +184,7 @@ airflow users create \
 #### Terminal 1
 
 ```bash
-export AIRFLOW_HOME=~/food-pipeline/airflow
+export AIRFLOW_HOME=$(pwd)/airflow
 
 airflow scheduler
 ```
@@ -191,7 +192,7 @@ airflow scheduler
 #### Terminal 2
 
 ```bash
-export AIRFLOW_HOME=~/food-pipeline/airflow
+export AIRFLOW_HOME=$(pwd)/airflow
 
 airflow webserver --port 8080
 ```
@@ -212,25 +213,36 @@ Locate the **Food_Image_Pipeline** DAG and trigger it manually.
 
 ## 📦 Output
 
-Downloaded images are stored in:
+Each run saves its photos and the raw API response in its own folder:
 
 ```text
-/tmp/food_images/
+data/runs/20260625T181618/
+├── unsplash_response.json
+└── images/
+    ├── <photo id>.jpg
+    └── ...
 ```
 
-Pipeline execution logs are written to:
+Every run also adds a line to `data/pipeline_log.txt`:
 
 ```text
-/tmp/food_pipeline_log.txt
+[2026-06-25 18:16:21 UTC] run 20260625T181618: 5 images saved
+[2026-06-26 00:00:04 UTC] run 20260626T000000: 5 images saved
 ```
 
-Example:
+To store output somewhere else, set `FOOD_PIPELINE_DATA_DIR` in `.env`.
 
-```text
-[2026-06-25 18:16:21 UTC] Pipeline run complete. Images saved: 5
+---
 
-[2026-06-26 00:00:00 UTC] Pipeline run complete. Images saved: 5
+## 🧪 Tests
+
+The download logic lives in `food_tasks.py`, separate from the DAG, so it can be tested without Airflow or a network connection:
+
+```bash
+pytest -v
 ```
+
+The tests cover a normal run, skipped and failed downloads, a run where nothing downloads, an Unsplash error response, and the per-run count. GitHub Actions runs them, and checks that the DAG files compile, on every push.
 
 ---
 
@@ -252,10 +264,9 @@ During this project I gained hands-on experience with:
 
 ## 🔒 Security
 
-* API credentials are stored in a `.env` file.
-* `.env` is excluded from version control using `.gitignore`.
-* `.env.example` is included as a template.
-* No secrets are committed to the repository.
+* The API key lives in `.env`, which is git-ignored; `.env.example` is the template.
+* The DAG loads `.env` into the environment, and the fetch command reads `$UNSPLASH_ACCESS_KEY` from there. The key is never written into the command text, so it doesn't appear in Airflow's rendered-template view or the task logs.
+* The key is sent in an `Authorization` header rather than the URL, as Unsplash recommends.
 
 ---
 
@@ -266,7 +277,7 @@ During this project I gained hands-on experience with:
 * Containerize the project using Docker.
 * Add monitoring with Prometheus and Grafana.
 * Integrate notifications using Slack or email.
-* Write automated unit tests for DAG validation.
+* Add a DAG integrity test that loads the DAG with Airflow installed.
 
 ---
 

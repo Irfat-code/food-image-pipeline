@@ -18,3 +18,12 @@ __pycache__/
 
 # Temp files
 *.tmp
+# Pipeline output (images and run log)
+data/
+
+# Airflow process files
+*.pid
+airflow/standalone_admin_password.txt
+
+# Virtual environment
+.venv/
