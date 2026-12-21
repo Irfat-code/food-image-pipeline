@@ -165,6 +165,7 @@ UNSPLASH_ACCESS_KEY=your_unsplash_access_key
 ```bash
 # run from the repo folder
 export AIRFLOW_HOME=$(pwd)/airflow
+export AIRFLOW__CORE__LOAD_EXAMPLES=False   # hide Airflow's built-in example DAGs
 
 airflow db migrate
 
@@ -185,6 +186,7 @@ airflow users create \
 
 ```bash
 export AIRFLOW_HOME=$(pwd)/airflow
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
 
 airflow scheduler
 ```
@@ -193,6 +195,7 @@ airflow scheduler
 
 ```bash
 export AIRFLOW_HOME=$(pwd)/airflow
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
 
 airflow webserver --port 8080
 ```
